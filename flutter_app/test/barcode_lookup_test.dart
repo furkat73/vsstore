@@ -38,12 +38,17 @@ void main() {
           "brands": "Victoria's Secret",
           "quantity": "250 ml",
           "categories": "Body Care, Fragrance Mists",
+          "image_front_url": "https://cdn.example.com/bare-vanilla.png",
         },
       }, source: "Open Beauty Facts");
 
       expect(info, isNotNull);
       expect(info!.name, "Bare Vanilla");
-      expect(info.description, "Victoria's Secret · 250 ml · Body Care, Fragrance Mists");
+      expect(
+        info.description,
+        "Victoria's Secret · 250 ml · Body Care, Fragrance Mists",
+      );
+      expect(info.imageUrl, "https://cdn.example.com/bare-vanilla.png");
       expect(info.category, Category.perfume);
       expect(info.source, "Open Beauty Facts");
     });
@@ -52,6 +57,29 @@ void main() {
       expect(parseOpenFacts(null), isNull);
       expect(parseOpenFacts({"status": 0}), isNull);
       expect(parseOpenFacts({"status": 1, "product": {}}), isNull);
+    });
+
+    test("разбирает первый товар из поискового ответа", () {
+      final info = parseOpenFactsSearch({
+        "products": [
+          {
+            "product_name": "Bare Vanilla Body Lotion",
+            "brands": "Victoria's Secret",
+            "quantity": "236 ml",
+            "categories": "Body Lotion",
+          },
+        ],
+      }, source: "Open Beauty Facts");
+
+      expect(info, isNotNull);
+      expect(info!.name, "Bare Vanilla Body Lotion");
+      expect(info.category, Category.skincare);
+      expect(info.source, "Open Beauty Facts");
+    });
+
+    test("пустой поисковый ответ дает null", () {
+      expect(parseOpenFactsSearch({"products": []}), isNull);
+      expect(parseOpenFactsSearch(null), isNull);
     });
   });
 
@@ -65,6 +93,7 @@ void main() {
             "brand": "Victoria's Secret",
             "description": "Coconut Milk & Rose 236 ml",
             "category": "Health & Beauty",
+            "images": ["https://cdn.example.com/body-lotion.jpg"],
           },
         ],
       });
@@ -72,6 +101,7 @@ void main() {
       expect(info, isNotNull);
       expect(info!.name, "Victoria's Secret Body Lotion");
       expect(info.description, "Coconut Milk & Rose 236 ml · Health & Beauty");
+      expect(info.imageUrl, "https://cdn.example.com/body-lotion.jpg");
       expect(info.category, Category.skincare);
       expect(info.source, "UPCitemdb");
     });

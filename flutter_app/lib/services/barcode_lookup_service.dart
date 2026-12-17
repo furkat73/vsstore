@@ -13,6 +13,7 @@ class OnlineProductInfo {
     this.brand = "",
     this.description = "",
     this.quantity = "",
+    this.imageUrl = "",
     this.source = "",
   });
 
@@ -20,6 +21,7 @@ class OnlineProductInfo {
   final String brand;
   final String description;
   final String quantity;
+  final String imageUrl;
   final Category category;
   final String source;
 }
@@ -35,6 +37,8 @@ class BarcodeLookupService {
   const BarcodeLookupService();
 
   static const Duration requestTimeout = Duration(seconds: 8);
+  static final Map<String, OnlineProductInfo> _cache = {};
+  static const int _cacheLimit = 100;
 
   /// Встроенные коды с упаковок (реальные фото пользователя).
   static const Map<String, OnlineProductInfo> builtInCatalog = {
@@ -95,30 +99,115 @@ class BarcodeLookupService {
         .toList();
     if (variants.isEmpty) return null;
 
+    for (final variant in variants) {
+      final cached = _cache[variant];
+      if (cached != null) return cached;
+    }
+
     // 1. Встроенный каталог — мгновенно и без сети.
     for (final variant in variants) {
       final local = builtInCatalog[variant];
       if (local != null) return local;
     }
 
-    // 2. Открытые базы — параллельно, результат выбираем по приоритету.
+    // 2. Открытые базы — сначала прямые записи, затем поисковый fallback.
     final tasks = <Future<OnlineProductInfo?>>[];
     for (final variant in variants) {
-      tasks.add(_safe(_lookupOpenFacts("world.openbeautyfacts.org", variant, "Open Beauty Facts")));
-      tasks.add(_safe(_lookupOpenFacts("world.openfoodfacts.org", variant, "Open Food Facts")));
-      tasks.add(_safe(_lookupOpenFacts("world.openproductsfacts.org", variant, "Open Products Facts")));
+      tasks.add(
+        _safe(
+          _lookupOpenFacts(
+            "world.openbeautyfacts.org",
+            variant,
+            "Open Beauty Facts",
+          ),
+        ),
+      );
+      tasks.add(
+        _safe(
+          _lookupOpenFacts(
+            "world.openfoodfacts.org",
+            variant,
+            "Open Food Facts",
+          ),
+        ),
+      );
+      tasks.add(
+        _safe(
+          _lookupOpenFacts(
+            "world.openproductsfacts.org",
+            variant,
+            "Open Products Facts",
+          ),
+        ),
+      );
     }
     final results = await Future.wait(tasks);
     for (final result in results) {
-      if (result != null) return result;
+      if (result != null) {
+        _remember(code, variants, result);
+        return result;
+      }
+    }
+
+    final searchTasks = <Future<OnlineProductInfo?>>[];
+    for (final variant in variants) {
+      searchTasks.add(
+        _safe(
+          _lookupOpenFactsSearch(
+            "world.openbeautyfacts.org",
+            variant,
+            "Open Beauty Facts",
+          ),
+        ),
+      );
+      searchTasks.add(
+        _safe(
+          _lookupOpenFactsSearch(
+            "world.openfoodfacts.org",
+            variant,
+            "Open Food Facts",
+          ),
+        ),
+      );
+      searchTasks.add(
+        _safe(
+          _lookupOpenFactsSearch(
+            "world.openproductsfacts.org",
+            variant,
+            "Open Products Facts",
+          ),
+        ),
+      );
+    }
+    final searchResults = await Future.wait(searchTasks);
+    for (final result in searchResults) {
+      if (result != null) {
+        _remember(code, variants, result);
+        return result;
+      }
     }
 
     // 3. UPCitemdb — общий каталог розничных товаров (без ключа, с лимитом).
     for (final variant in variants) {
       final result = await _safe(_lookupUpcItemDb(variant));
-      if (result != null) return result;
+      if (result != null) {
+        _remember(code, variants, result);
+        return result;
+      }
     }
     return null;
+  }
+
+  static void _remember(
+    String code,
+    List<String> variants,
+    OnlineProductInfo info,
+  ) {
+    if (_cache.length >= _cacheLimit) _cache.clear();
+    _cache[code] = info;
+    for (final variant in variants) {
+      _cache[variant] = info;
+    }
   }
 
   Future<OnlineProductInfo?> _safe(Future<OnlineProductInfo?> future) async {
@@ -129,15 +218,36 @@ class BarcodeLookupService {
     }
   }
 
-  Future<OnlineProductInfo?> _lookupOpenFacts(String host, String code, String source) async {
+  Future<OnlineProductInfo?> _lookupOpenFacts(
+    String host,
+    String code,
+    String source,
+  ) async {
     final uri = Uri.https(host, "/api/v2/product/$code.json", {
-      "fields": "product_name,product_name_ru,product_name_en,generic_name,brands,quantity,categories",
+      "fields":
+          "product_name,product_name_ru,product_name_en,generic_name,brands,quantity,categories,image_url,image_front_url,image_small_url,image_front_small_url",
     });
     return parseOpenFacts(await _getJson(uri), source: source);
   }
 
+  Future<OnlineProductInfo?> _lookupOpenFactsSearch(
+    String host,
+    String code,
+    String source,
+  ) async {
+    final uri = Uri.https(host, "/api/v2/search", {
+      "code": code,
+      "page_size": "1",
+      "fields":
+          "product_name,product_name_ru,product_name_en,generic_name,brands,quantity,categories,image_url,image_front_url,image_small_url,image_front_small_url",
+    });
+    return parseOpenFactsSearch(await _getJson(uri), source: source);
+  }
+
   Future<OnlineProductInfo?> _lookupUpcItemDb(String code) async {
-    final uri = Uri.https("api.upcitemdb.com", "/prod/trial/lookup", {"upc": code});
+    final uri = Uri.https("api.upcitemdb.com", "/prod/trial/lookup", {
+      "upc": code,
+    });
     return parseUpcItemDb(await _getJson(uri));
   }
 
@@ -145,11 +255,21 @@ class BarcodeLookupService {
     final client = HttpClient()..connectionTimeout = requestTimeout;
     try {
       final request = await client.getUrl(uri).timeout(requestTimeout);
-      request.headers.set(HttpHeaders.userAgentHeader, "VSInventory/1.0 (Android; Flutter)");
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        "VSInventory/1.0 (Android; Flutter)",
+      );
       request.headers.set(HttpHeaders.acceptHeader, "application/json");
       final response = await request.close().timeout(requestTimeout);
-      final body = await response.transform(utf8.decoder).join().timeout(requestTimeout);
-      if (response.statusCode < 200 || response.statusCode >= 300 || body.isEmpty) return null;
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(requestTimeout);
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          body.isEmpty) {
+        return null;
+      }
       final decoded = jsonDecode(body);
       return decoded is Map<String, dynamic> ? decoded : null;
     } catch (_) {
@@ -161,7 +281,10 @@ class BarcodeLookupService {
 }
 
 /// Разбор ответа Open Beauty Facts / Open Food Facts / Open Products Facts.
-OnlineProductInfo? parseOpenFacts(Map<String, dynamic>? json, {String source = "Open Beauty Facts"}) {
+OnlineProductInfo? parseOpenFacts(
+  Map<String, dynamic>? json, {
+  String source = "Open Beauty Facts",
+}) {
   if (json == null) return null;
   if (json["status"] == 0) return null;
   final product = json["product"];
@@ -175,11 +298,24 @@ OnlineProductInfo? parseOpenFacts(Map<String, dynamic>? json, {String source = "
     return "";
   }
 
-  final name = _smartTitle(pick(["product_name_ru", "product_name", "product_name_en", "generic_name"]));
+  final name = _smartTitle(
+    pick([
+      "product_name_ru",
+      "product_name",
+      "product_name_en",
+      "generic_name",
+    ]),
+  );
   if (name.isEmpty) return null;
 
   final brand = _smartTitle(pick(["brands"]));
   final quantity = pick(["quantity"]);
+  final imageUrl = pick([
+    "image_front_url",
+    "image_url",
+    "image_front_small_url",
+    "image_small_url",
+  ]);
   final categories = pick(["categories"]);
   final categoryParts = categories
       .split(",")
@@ -187,16 +323,37 @@ OnlineProductInfo? parseOpenFacts(Map<String, dynamic>? json, {String source = "
       .where((part) => part.isNotEmpty)
       .take(2)
       .join(", ");
-  final description = [brand, quantity, categoryParts].where((part) => part.isNotEmpty).join(" · ");
+  final description = [
+    brand,
+    quantity,
+    categoryParts,
+  ].where((part) => part.isNotEmpty).join(" · ");
 
   return OnlineProductInfo(
     name: name,
     brand: brand,
     description: _truncate(description, 160),
     quantity: quantity,
+    imageUrl: imageUrl,
     category: guessCategory("$name $categories"),
     source: source,
   );
+}
+
+/// Разбор ответа поискового endpoint-а Open Facts.
+OnlineProductInfo? parseOpenFactsSearch(
+  Map<String, dynamic>? json, {
+  String source = "Open Beauty Facts",
+}) {
+  if (json == null) return null;
+  final products = json["products"];
+  if (products is! List || products.isEmpty) return null;
+  final first = products.first;
+  if (first is! Map) return null;
+  return parseOpenFacts(<String, dynamic>{
+    "status": 1,
+    "product": first,
+  }, source: source);
 }
 
 /// Разбор ответа UPCitemdb (trial lookup).
@@ -213,10 +370,33 @@ OnlineProductInfo? parseUpcItemDb(Map<String, dynamic>? json) {
   final brand = _smartTitle(_cleanText(first["brand"]));
   final description = _cleanText(first["description"]);
   final categoryText = _cleanText(first["category"]);
+  final images = first["images"];
+  var imageUrl = "";
+  if (images is List) {
+    for (final image in images) {
+      final value = _cleanText(image);
+      if (value.isNotEmpty) {
+        imageUrl = value;
+        break;
+      }
+    }
+  }
+  if (imageUrl.isEmpty) {
+    for (final key in ["image", "image_url", "thumbnail", "image_thumbnail"]) {
+      final value = _cleanText(first[key]);
+      if (value.isNotEmpty) {
+        imageUrl = value;
+        break;
+      }
+    }
+  }
 
   final parts = <String>[
-    if (brand.isNotEmpty && !title.toLowerCase().contains(brand.toLowerCase())) brand,
-    if (description.isNotEmpty && description.toLowerCase() != title.toLowerCase()) description,
+    if (brand.isNotEmpty && !title.toLowerCase().contains(brand.toLowerCase()))
+      brand,
+    if (description.isNotEmpty &&
+        description.toLowerCase() != title.toLowerCase())
+      description,
     if (categoryText.isNotEmpty) categoryText,
   ];
 
@@ -224,6 +404,7 @@ OnlineProductInfo? parseUpcItemDb(Map<String, dynamic>? json) {
     name: title,
     brand: brand,
     description: _truncate(parts.join(" · "), 160),
+    imageUrl: imageUrl,
     category: guessCategory("$title $categoryText $description"),
     source: "UPCitemdb",
   );
@@ -295,7 +476,11 @@ Category guessCategory(String text) {
 
 String _cleanText(Object? value) => value == null
     ? ""
-    : value.toString().replaceAll(RegExp(r"\s+"), " ").replaceAll("\u00a0", " ").trim();
+    : value
+          .toString()
+          .replaceAll(RegExp(r"\s+"), " ")
+          .replaceAll("\u00a0", " ")
+          .trim();
 
 String _truncate(String value, int maxLength) {
   if (value.length <= maxLength) return value;
@@ -313,6 +498,9 @@ String _smartTitle(String value) {
   return value
       .toLowerCase()
       .split(" ")
-      .map((word) => word.isEmpty ? word : word[0].toUpperCase() + word.substring(1))
+      .map(
+        (word) =>
+            word.isEmpty ? word : word[0].toUpperCase() + word.substring(1),
+      )
       .join(" ");
 }
