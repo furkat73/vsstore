@@ -1,0 +1,318 @@
+import "dart:async";
+import "dart:convert";
+import "dart:io";
+
+import "../domain/barcode.dart";
+import "../domain/models.dart";
+
+/// Данные товара, найденные по штрихкоду (встроенный каталог или открытые базы).
+class OnlineProductInfo {
+  const OnlineProductInfo({
+    required this.name,
+    required this.category,
+    this.brand = "",
+    this.description = "",
+    this.quantity = "",
+    this.source = "",
+  });
+
+  final String name;
+  final String brand;
+  final String description;
+  final String quantity;
+  final Category category;
+  final String source;
+}
+
+/// Автозаполнение карточки товара по штрихкоду.
+///
+/// Порядок поиска:
+/// 1. встроенный каталог известных кодов Victoria’s Secret / Bath & Body Works
+///    (работает без интернета);
+/// 2. открытые базы Open Beauty Facts / Open Food Facts / Open Products Facts;
+/// 3. UPCitemdb (бесплатный пробный доступ, без ключа).
+class BarcodeLookupService {
+  const BarcodeLookupService();
+
+  static const Duration requestTimeout = Duration(seconds: 8);
+
+  /// Встроенные коды с упаковок (реальные фото пользователя).
+  static const Map<String, OnlineProductInfo> builtInCatalog = {
+    "0800074212817": OnlineProductInfo(
+      name: "Gift Set",
+      category: Category.skincare,
+      brand: "Victoria’s Secret",
+      description: "Подарочный набор · 5 fl oz",
+      quantity: "5 fl oz",
+      source: "встроенный каталог",
+    ),
+    "0198765372323": OnlineProductInfo(
+      name: "Pajama Set",
+      category: Category.pajamas,
+      brand: "Victoria’s Secret",
+      description: "Комплект пижамы · 2 предмета",
+      quantity: "2 pcs",
+      source: "встроенный каталог",
+    ),
+    "1200198043103": OnlineProductInfo(
+      name: "Body Cream",
+      category: Category.skincare,
+      brand: "Bath & Body Works",
+      description: "Крем для тела · \$18.95",
+      source: "встроенный каталог",
+    ),
+    "1200198043677": OnlineProductInfo(
+      name: "Body Lotion",
+      category: Category.skincare,
+      brand: "Bath & Body Works",
+      description: "Лосьон для тела · \$15.95",
+      source: "встроенный каталог",
+    ),
+    "0667560179432": OnlineProductInfo(
+      name: "Fragrance Mist",
+      category: Category.perfume,
+      brand: "Bath & Body Works",
+      description: "Парфюмированный спрей · \$25.00",
+      source: "встроенный каталог",
+    ),
+    "0197575195795": OnlineProductInfo(
+      name: "Eau de Parfum",
+      category: Category.perfume,
+      brand: "Victoria’s Secret",
+      description: "Парфюмерная вода · \$25.00",
+      source: "встроенный каталог",
+    ),
+  };
+
+  Future<OnlineProductInfo?> lookup(String rawCode) async {
+    final code = normalizeBarcode(rawCode);
+    if (code.length < 6 || !RegExp(r"^\d+$").hasMatch(code)) return null;
+    // Код из одних нулей — заведомо мусорный (пустая/битая наклейка).
+    if (code.replaceAll("0", "").isEmpty) return null;
+
+    final variants = barcodeCandidates(code)
+        .where((value) => RegExp(r"^\d+$").hasMatch(value) && value.length >= 6)
+        .toList();
+    if (variants.isEmpty) return null;
+
+    // 1. Встроенный каталог — мгновенно и без сети.
+    for (final variant in variants) {
+      final local = builtInCatalog[variant];
+      if (local != null) return local;
+    }
+
+    // 2. Открытые базы — параллельно, результат выбираем по приоритету.
+    final tasks = <Future<OnlineProductInfo?>>[];
+    for (final variant in variants) {
+      tasks.add(_safe(_lookupOpenFacts("world.openbeautyfacts.org", variant, "Open Beauty Facts")));
+      tasks.add(_safe(_lookupOpenFacts("world.openfoodfacts.org", variant, "Open Food Facts")));
+      tasks.add(_safe(_lookupOpenFacts("world.openproductsfacts.org", variant, "Open Products Facts")));
+    }
+    final results = await Future.wait(tasks);
+    for (final result in results) {
+      if (result != null) return result;
+    }
+
+    // 3. UPCitemdb — общий каталог розничных товаров (без ключа, с лимитом).
+    for (final variant in variants) {
+      final result = await _safe(_lookupUpcItemDb(variant));
+      if (result != null) return result;
+    }
+    return null;
+  }
+
+  Future<OnlineProductInfo?> _safe(Future<OnlineProductInfo?> future) async {
+    try {
+      return await future;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<OnlineProductInfo?> _lookupOpenFacts(String host, String code, String source) async {
+    final uri = Uri.https(host, "/api/v2/product/$code.json", {
+      "fields": "product_name,product_name_ru,product_name_en,generic_name,brands,quantity,categories",
+    });
+    return parseOpenFacts(await _getJson(uri), source: source);
+  }
+
+  Future<OnlineProductInfo?> _lookupUpcItemDb(String code) async {
+    final uri = Uri.https("api.upcitemdb.com", "/prod/trial/lookup", {"upc": code});
+    return parseUpcItemDb(await _getJson(uri));
+  }
+
+  Future<Map<String, dynamic>?> _getJson(Uri uri) async {
+    final client = HttpClient()..connectionTimeout = requestTimeout;
+    try {
+      final request = await client.getUrl(uri).timeout(requestTimeout);
+      request.headers.set(HttpHeaders.userAgentHeader, "VSInventory/1.0 (Android; Flutter)");
+      request.headers.set(HttpHeaders.acceptHeader, "application/json");
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join().timeout(requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300 || body.isEmpty) return null;
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+
+/// Разбор ответа Open Beauty Facts / Open Food Facts / Open Products Facts.
+OnlineProductInfo? parseOpenFacts(Map<String, dynamic>? json, {String source = "Open Beauty Facts"}) {
+  if (json == null) return null;
+  if (json["status"] == 0) return null;
+  final product = json["product"];
+  if (product is! Map) return null;
+
+  String pick(List<String> keys) {
+    for (final key in keys) {
+      final value = _cleanText(product[key]);
+      if (value.isNotEmpty) return value;
+    }
+    return "";
+  }
+
+  final name = _smartTitle(pick(["product_name_ru", "product_name", "product_name_en", "generic_name"]));
+  if (name.isEmpty) return null;
+
+  final brand = _smartTitle(pick(["brands"]));
+  final quantity = pick(["quantity"]);
+  final categories = pick(["categories"]);
+  final categoryParts = categories
+      .split(",")
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .take(2)
+      .join(", ");
+  final description = [brand, quantity, categoryParts].where((part) => part.isNotEmpty).join(" · ");
+
+  return OnlineProductInfo(
+    name: name,
+    brand: brand,
+    description: _truncate(description, 160),
+    quantity: quantity,
+    category: guessCategory("$name $categories"),
+    source: source,
+  );
+}
+
+/// Разбор ответа UPCitemdb (trial lookup).
+OnlineProductInfo? parseUpcItemDb(Map<String, dynamic>? json) {
+  if (json == null || json["code"] != "OK") return null;
+  final items = json["items"];
+  if (items is! List || items.isEmpty) return null;
+  final first = items.first;
+  if (first is! Map) return null;
+
+  final title = _smartTitle(_cleanText(first["title"]));
+  if (title.isEmpty) return null;
+
+  final brand = _smartTitle(_cleanText(first["brand"]));
+  final description = _cleanText(first["description"]);
+  final categoryText = _cleanText(first["category"]);
+
+  final parts = <String>[
+    if (brand.isNotEmpty && !title.toLowerCase().contains(brand.toLowerCase())) brand,
+    if (description.isNotEmpty && description.toLowerCase() != title.toLowerCase()) description,
+    if (categoryText.isNotEmpty) categoryText,
+  ];
+
+  return OnlineProductInfo(
+    name: title,
+    brand: brand,
+    description: _truncate(parts.join(" · "), 160),
+    category: guessCategory("$title $categoryText $description"),
+    source: "UPCitemdb",
+  );
+}
+
+/// Определяет категорию товара по названию/описанию.
+Category guessCategory(String text) {
+  final value = text.toLowerCase();
+  const perfume = [
+    "perfume",
+    "parfum",
+    "fragrance",
+    "mist",
+    "eau de",
+    "cologne",
+    "spray",
+    "парфюм",
+    "духи",
+    "спрей",
+    "туалетн",
+  ];
+  const pajamas = [
+    "pajama",
+    "pyjama",
+    "sleepwear",
+    "nightgown",
+    "lingerie",
+    "robe",
+    "пижам",
+    "халат",
+    "ночнуш",
+    "бельё",
+    "белье",
+  ];
+  const skincare = [
+    "lotion",
+    "cream",
+    "cleanser",
+    "serum",
+    "scrub",
+    "wash",
+    "shower",
+    "moistur",
+    "lip",
+    "soap",
+    "body butter",
+    "body oil",
+    "skincare",
+    "skin care",
+    "крем",
+    "лосьон",
+    "гель",
+    "уход",
+    "маск",
+    "бальзам",
+    "мыло",
+  ];
+  for (final word in perfume) {
+    if (value.contains(word)) return Category.perfume;
+  }
+  for (final word in pajamas) {
+    if (value.contains(word)) return Category.pajamas;
+  }
+  for (final word in skincare) {
+    if (value.contains(word)) return Category.skincare;
+  }
+  return Category.perfume;
+}
+
+String _cleanText(Object? value) => value == null
+    ? ""
+    : value.toString().replaceAll(RegExp(r"\s+"), " ").replaceAll("\u00a0", " ").trim();
+
+String _truncate(String value, int maxLength) {
+  if (value.length <= maxLength) return value;
+  return "${value.substring(0, maxLength - 1).trimRight()}…";
+}
+
+/// Приводит НАПИСАННОЕ КАПСОМ название к обычному виду: «BARE VANILLA» → «Bare Vanilla».
+String _smartTitle(String value) {
+  if (value.isEmpty) return value;
+  final letters = value.replaceAll(RegExp(r"[^A-Za-zА-Яа-яЁё]"), "");
+  if (letters.isEmpty) return value;
+  final hasLower = letters != letters.toUpperCase();
+  final hasUpper = letters != letters.toLowerCase();
+  if (hasLower || !hasUpper) return value;
+  return value
+      .toLowerCase()
+      .split(" ")
+      .map((word) => word.isEmpty ? word : word[0].toUpperCase() + word.substring(1))
+      .join(" ");
+}

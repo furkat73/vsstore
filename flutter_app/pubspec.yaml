@@ -1,0 +1,43 @@
+name: victoria_inventory
+description: "Складской учёт Victoria’s Secret: товары, заказы, приход, продажи, сборка и отгрузка."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # Локальная SQLite на устройстве
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  # Сканирование штрихкодов камерой (ML Kit)
+  mobile_scanner: ^7.0.0
+  # Импорт/экспорт JSON-копии базы, выбор файлов и фото товара
+  file_picker: ^13.0.0
+  # Съёмка фото товара на камеру телефона
+  image_picker: ^1.2.4
+  share_plus: ^13.0.0
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # SQLite для тестов на десктопе (в приложении — нативный sqflite)
+  sqflite_common_ffi: ^2.3.4
+
+# Реализация path_provider для iOS/macOS 2.6.0 тянет пакет objective_c,
+# чей нативный hook не собирается на Windows. Приложению нужен только Android,
+# поэтому фиксируем предыдущую версию плагина.
+dependency_overrides:
+  path_provider_foundation: 2.4.1
+  # path_provider_android 2.3+ тянет jni (нативная сборка через NDK/CMake).
+  # Нам нужен только файловый путь для «Поделиться», поэтому берём версию без jni.
+  path_provider_android: 2.2.7
+
+flutter:
+  uses-material-design: true

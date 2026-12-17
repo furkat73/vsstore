@@ -1,0 +1,10 @@
+{
+  "description": "Учитывайте заказ, приемку, продажи, сборку и отгрузку косметики, парфюмерии и пижам Victoria’s Secret со сканированием штрихкодов и распознаванием товаров.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
