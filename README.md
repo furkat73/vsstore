@@ -121,7 +121,7 @@ flutter build apk --release   # build/app/outputs/flutter-apk/app-release.apk
 ```
 
 Для сборки нужен Android SDK 36 и JDK, совместимый с установленной версией Flutter.
-Gradle Wrapper и Android Gradle Plugin проекта обновлены до 9.3.1 и 9.1.1
+Gradle Wrapper и Android Gradle Plugin проекта обновлены до 9.5.0 и 9.1.1
 соответственно для актуального Flutter SDK. Если Flutter использует не ту версию Java,
 задайте её через `flutter config --jdk-dir=<путь-к-JDK>`
 или настройте `JAVA_HOME`. Готовый файл после сборки:
