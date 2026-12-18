@@ -37,7 +37,7 @@ class BarcodeLookupService {
   const BarcodeLookupService();
 
   static const Duration requestTimeout = Duration(seconds: 8);
-  static final Map<String, OnlineProductInfo> _cache = {};
+  static final Map<String, List<OnlineProductInfo>> _cache = {};
   static const int _cacheLimit = 100;
 
   /// Встроенные коды с упаковок (реальные фото пользователя).
@@ -89,15 +89,20 @@ class BarcodeLookupService {
   };
 
   Future<OnlineProductInfo?> lookup(String rawCode) async {
+    final candidates = await lookupCandidates(rawCode);
+    return candidates.firstOrNull;
+  }
+
+  Future<List<OnlineProductInfo>> lookupCandidates(String rawCode) async {
     final code = normalizeBarcode(rawCode);
-    if (code.length < 6 || !RegExp(r"^\d+$").hasMatch(code)) return null;
+    if (code.length < 6 || !RegExp(r"^\d+$").hasMatch(code)) return [];
     // Код из одних нулей — заведомо мусорный (пустая/битая наклейка).
-    if (code.replaceAll("0", "").isEmpty) return null;
+    if (code.replaceAll("0", "").isEmpty) return [];
 
     final variants = barcodeCandidates(code)
         .where((value) => RegExp(r"^\d+$").hasMatch(value) && value.length >= 6)
         .toList();
-    if (variants.isEmpty) return null;
+    if (variants.isEmpty) return [];
 
     for (final variant in variants) {
       final cached = _cache[variant];
@@ -107,7 +112,7 @@ class BarcodeLookupService {
     // 1. Встроенный каталог — мгновенно и без сети.
     for (final variant in variants) {
       final local = builtInCatalog[variant];
-      if (local != null) return local;
+      if (local != null) return [local];
     }
 
     // 2. Открытые базы — сначала прямые записи, затем поисковый fallback.
@@ -142,11 +147,12 @@ class BarcodeLookupService {
       );
     }
     final results = await Future.wait(tasks);
-    for (final result in results) {
-      if (result != null) {
-        _remember(code, variants, result);
-        return result;
-      }
+    final directMatches = _uniqueProducts(
+      results.whereType<OnlineProductInfo>(),
+    );
+    if (directMatches.isNotEmpty) {
+      _remember(code, variants, directMatches);
+      return directMatches;
     }
 
     final searchTasks = <Future<OnlineProductInfo?>>[];
@@ -180,54 +186,71 @@ class BarcodeLookupService {
       );
     }
     final searchResults = await Future.wait(searchTasks);
-    for (final result in searchResults) {
-      if (result != null) {
-        _remember(code, variants, result);
-        return result;
-      }
+    final catalogMatches = _uniqueProducts(
+      searchResults.whereType<OnlineProductInfo>(),
+    );
+    if (catalogMatches.isNotEmpty) {
+      _remember(code, variants, catalogMatches);
+      return catalogMatches;
     }
 
     // 3. UPCitemdb — общий каталог розничных товаров (без ключа, с лимитом).
     final upcResults = await Future.wait(
       variants.map((variant) => _safe(_lookupUpcItemDb(variant))),
     );
-    for (final result in upcResults) {
-      if (result != null) {
-        _remember(code, variants, result);
-        return result;
-      }
-    }
+    final retailMatches = _uniqueProducts(
+      upcResults.whereType<OnlineProductInfo>(),
+    );
 
-    // Веб-поиск находит страницы магазинов, даже когда товар отсутствует
-    // в структурированных каталогах штрихкодов.
-    final webResults = await Future.wait([
-      _safe(_lookupWebSearch(code, "site:victoriassecret.com")),
-      _safe(_lookupWebSearch(code, "site:bathandbodyworks.com")),
-      _safe(_lookupWebSearch(code, "")),
-    ]);
-    for (final result in webResults) {
-      if (result != null) {
-        _remember(code, variants, result);
-        return result;
+    // Веб-поиск дополняет UPCitemdb вариантами страниц магазинов.
+    final webTasks = <Future<List<OnlineProductInfo>>>[];
+    for (final variant in variants) {
+      for (final siteFilter in [
+        "site:victoriassecret.com",
+        "site:bathandbodyworks.com",
+        "",
+      ]) {
+        webTasks.add(_safeList(_lookupWebSearch(variant, siteFilter)));
       }
     }
-    return null;
+    final webResults = await Future.wait(webTasks);
+    final matches = _uniqueProducts([
+      ...retailMatches,
+      ...webResults.expand((results) => results),
+    ]);
+    if (matches.isNotEmpty) {
+      _remember(code, variants, matches);
+      return matches;
+    }
+    return [];
   }
 
   static Uri browserSearchUri(String rawCode) {
     final code = normalizeBarcode(rawCode);
-    return Uri.https("www.google.com", "/search", {"q": '"$code"'});
+    return Uri.https("www.victoriassecret.com", "/us/search", {
+      "searchTerm": code,
+    });
   }
 
   static void _remember(
     String code,
     List<String> variants,
-    OnlineProductInfo info,
+    List<OnlineProductInfo> infos,
   ) {
     if (_cache.length >= _cacheLimit) _cache.clear();
-    _cache[code] = info;
+    _cache[code] = infos;
     for (final variant in variants) {
-      _cache[variant] = info;
+      _cache[variant] = infos;
+    }
+  }
+
+  Future<List<OnlineProductInfo>> _safeList(
+    Future<List<OnlineProductInfo>> future,
+  ) async {
+    try {
+      return await future;
+    } catch (_) {
+      return [];
     }
   }
 
@@ -272,7 +295,7 @@ class BarcodeLookupService {
     return parseUpcItemDb(await _getJson(uri));
   }
 
-  Future<OnlineProductInfo?> _lookupWebSearch(
+  Future<List<OnlineProductInfo>> _lookupWebSearch(
     String code,
     String siteFilter,
   ) async {
@@ -285,7 +308,7 @@ class BarcodeLookupService {
       uri,
       accept: "application/rss+xml,application/xml,text/xml",
     );
-    return parseWebSearchRss(xml, code: code);
+    return parseWebSearchRssResults(xml, code: code);
   }
 
   Future<Map<String, dynamic>?> _getJson(Uri uri) async {
@@ -330,7 +353,16 @@ class BarcodeLookupService {
 
 /// Разбор RSS выдачи веб-поиска по точному штрихкоду.
 OnlineProductInfo? parseWebSearchRss(String? xml, {required String code}) {
-  if (xml == null || xml.isEmpty) return null;
+  final results = parseWebSearchRssResults(xml, code: code);
+  return results.isEmpty ? null : results.first;
+}
+
+List<OnlineProductInfo> parseWebSearchRssResults(
+  String? xml, {
+  required String code,
+}) {
+  if (xml == null || xml.isEmpty) return [];
+  final results = <OnlineProductInfo>[];
   final itemPattern = RegExp(
     r"<item\b[^>]*>(.*?)</item>",
     caseSensitive: false,
@@ -363,16 +395,29 @@ OnlineProductInfo? parseWebSearchRss(String? xml, {required String code}) {
     );
     if (cleanTitle.isEmpty || cleanTitle.toLowerCase() == code) continue;
 
-    return OnlineProductInfo(
-      name: cleanTitle,
-      brand: brand,
-      description: _truncate(_cleanText(description), 160),
-      imageUrl: uri.toString(),
-      category: guessCategory("$cleanTitle $description"),
-      source: brand.isEmpty ? "веб-поиск" : "сайт $brand",
+    results.add(
+      OnlineProductInfo(
+        name: cleanTitle,
+        brand: brand,
+        description: _truncate(_cleanText(description), 160),
+        imageUrl: uri.toString(),
+        category: guessCategory("$cleanTitle $description"),
+        source: brand.isEmpty ? "веб-поиск" : "сайт $brand",
+      ),
     );
   }
-  return null;
+  return _uniqueProducts(results);
+}
+
+List<OnlineProductInfo> _uniqueProducts(Iterable<OnlineProductInfo> infos) {
+  final unique = <String, OnlineProductInfo>{};
+  for (final info in infos) {
+    final key = info.imageUrl.isNotEmpty
+        ? info.imageUrl
+        : "${info.name.toLowerCase()}|${info.brand.toLowerCase()}";
+    unique.putIfAbsent(key, () => info);
+  }
+  return unique.values.take(12).toList();
 }
 
 String _rssValue(String xml, String tag) {

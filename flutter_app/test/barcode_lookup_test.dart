@@ -22,6 +22,13 @@ void main() {
       expect(info?.source, "встроенный каталог");
     });
 
+    test("распознаёт EAN-13 с пробелами и переводами строк", () async {
+      const service = BarcodeLookupService();
+      final info = await service.lookup("0\r\n667 560 179432");
+      expect(info?.name, "Fragrance Mist");
+      expect(info?.source, "встроенный каталог");
+    });
+
     test("короткий или нечисловой код не ищется", () async {
       const service = BarcodeLookupService();
       expect(await service.lookup("123"), isNull);
@@ -113,11 +120,11 @@ void main() {
   });
 
   group("веб-поиск по штрихкоду", () {
-    test("строит точный поисковый URL для браузера", () {
+    test("строит URL поиска Victoria's Secret с нормализованным кодом", () {
       final uri = BarcodeLookupService.browserSearchUri("0 197575 053392");
-      expect(uri.host, "www.google.com");
-      expect(uri.path, "/search");
-      expect(uri.queryParameters["q"], '"0197575053392"');
+      expect(uri.host, "www.victoriassecret.com");
+      expect(uri.path, "/us/search");
+      expect(uri.queryParameters["searchTerm"], "0197575053392");
     });
 
     test("разбирает RSS результаты сайта и извлекает ссылку товара", () {
@@ -138,6 +145,34 @@ void main() {
         "https://www.victoriassecret.com/us/p/pure-seduction",
       );
       expect(info.source, "сайт Victoria’s Secret");
+    });
+
+    test("возвращает несколько различных товаров из RSS", () {
+      final results = parseWebSearchRssResults("""
+        <rss><channel>
+          <item>
+            <title><![CDATA[Pure Seduction Fragrance Mist | Victoria's Secret]]></title>
+            <link>https://www.victoriassecret.com/us/p/pure-seduction</link>
+            <description>Fragrance mist 250 ml</description>
+          </item>
+          <item>
+            <title><![CDATA[Love Spell Body Lotion | Victoria's Secret]]></title>
+            <link>https://www.victoriassecret.com/us/p/love-spell</link>
+            <description>Body lotion 236 ml</description>
+          </item>
+          <item>
+            <title><![CDATA[Pure Seduction Fragrance Mist | Victoria's Secret]]></title>
+            <link>https://www.victoriassecret.com/us/p/pure-seduction</link>
+            <description>Fragrance mist 250 ml</description>
+          </item>
+        </channel></rss>
+        """, code: "0197575053392");
+
+      expect(results, hasLength(2));
+      expect(results.map((result) => result.name), [
+        "Pure Seduction Fragrance Mist",
+        "Love Spell Body Lotion",
+      ]);
     });
 
     test("игнорирует пустой RSS и элементы без ссылки", () {

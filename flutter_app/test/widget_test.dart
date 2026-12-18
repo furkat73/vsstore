@@ -6,6 +6,7 @@ void main() {
     test("убирает пробелы и дефисы", () {
       expect(normalizeBarcode(" 0800074212817 "), "0800074212817");
       expect(normalizeBarcode("0-80007-42128-17"), "0800074212817");
+      expect(normalizeBarcode("080007\r\n421817"), "080007421817");
       expect(normalizeBarcode(""), "");
       expect(normalizeBarcode(null), "");
     });
@@ -16,14 +17,12 @@ void main() {
 
     test("candidates добавляет варианты UPC-A / EAN-13", () {
       final candidates = barcodeCandidates("0800074212817");
-      expect(candidates, contains("0800074212817"));
-      expect(candidates, contains("800074212817"));
+      expect(candidates, ["0800074212817", "800074212817"]);
     });
 
     test("candidates для UPC-A добавляет ведущий ноль", () {
       final candidates = barcodeCandidates("800074212817");
-      expect(candidates, contains("800074212817"));
-      expect(candidates, contains("0800074212817"));
+      expect(candidates, ["800074212817", "0800074212817"]);
     });
 
     test("код находится по любому варианту", () {

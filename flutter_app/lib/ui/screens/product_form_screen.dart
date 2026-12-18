@@ -425,13 +425,34 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       lookupFailed = false;
       lookupNote = null;
     });
-    final info = await const BarcodeLookupService().lookup(value);
+    final candidates = await const BarcodeLookupService().lookupCandidates(
+      value,
+    );
     if (!mounted) return;
+    if (candidates.isEmpty) {
+      setState(() {
+        lookingUp = false;
+        lookupFailed = true;
+        lookupNote =
+            "По коду ${formatBarcode(value)} данные не найдены — заполните поля вручную";
+      });
+      return;
+    }
+
+    final info = candidates.length == 1
+        ? candidates.single
+        : await _chooseOnlineCandidate(candidates);
+    if (!mounted) return;
+    if (info == null) {
+      setState(() => lookingUp = false);
+      return;
+    }
+
     var downloadedImage = false;
-    if (info?.imageUrl.isNotEmpty == true && imagePath.trim().isEmpty) {
+    if (info.imageUrl.isNotEmpty && imagePath.trim().isEmpty) {
       final store = StoreScope.of(context);
       try {
-        final path = await store.imageService.downloadFromUrl(info!.imageUrl);
+        final path = await store.imageService.downloadFromUrl(info.imageUrl);
         if (!mounted) return;
         imagePath = path;
         downloadedImage = true;
@@ -442,12 +463,6 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     if (!mounted) return;
     setState(() {
       lookingUp = false;
-      if (info == null) {
-        lookupFailed = true;
-        lookupNote =
-            "По коду ${formatBarcode(value)} данные не найдены — заполните поля вручную";
-        return;
-      }
       // Заполняем только пустые поля, чтобы не затереть введённое вручную.
       var filled = downloadedImage;
       if (name.text.trim().isEmpty) {
@@ -466,6 +481,48 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           ? "Данные заполнены автоматически (${info.source}).${downloadedImage ? " Фото загружено." : ""} Проверьте цену закупки и вес."
           : "Данные по коду найдены, но поля уже заполнены — ничего не изменено";
     });
+  }
+
+  Future<OnlineProductInfo?> _chooseOnlineCandidate(
+    List<OnlineProductInfo> candidates,
+  ) {
+    return showDialog<OnlineProductInfo>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("Выберите найденный товар"),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: candidates.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final candidate = candidates[index];
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(candidate.name),
+                subtitle: Text(
+                  [
+                    if (candidate.brand.isNotEmpty) candidate.brand,
+                    if (candidate.description.isNotEmpty) candidate.description,
+                    candidate.source,
+                  ].join(" · "),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(context, candidate),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Отмена"),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openBrowserSearch() async {

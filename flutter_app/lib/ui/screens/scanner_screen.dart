@@ -18,7 +18,12 @@ enum ScannerMode { global, receipt, shipment }
 ///
 /// В режиме `pickMode` экран возвращает выбранный код через Navigator.pop.
 class ScannerPage extends StatefulWidget {
-  const ScannerPage({super.key, this.pickMode = false, this.mode = ScannerMode.global, this.operationId});
+  const ScannerPage({
+    super.key,
+    this.pickMode = false,
+    this.mode = ScannerMode.global,
+    this.operationId,
+  });
 
   final bool pickMode;
   final ScannerMode mode;
@@ -31,7 +36,13 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> {
   final MobileScannerController controller = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
-    formats: const [BarcodeFormat.ean13, BarcodeFormat.ean8, BarcodeFormat.upcA, BarcodeFormat.upcE, BarcodeFormat.code128],
+    formats: const [
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.code128,
+    ],
   );
   final TextEditingController manual = TextEditingController();
 
@@ -40,8 +51,8 @@ class _ScannerPageState extends State<ScannerPage> {
   String code = "";
   String? error;
   OnlineProductInfo? onlineInfo;
+  List<OnlineProductInfo> onlineCandidates = [];
   bool onlineSearching = false;
-  String autoOpenedCode = "";
   double qty = 1;
   int added = 0;
   bool cameraOn = false;
@@ -88,8 +99,8 @@ class _ScannerPageState extends State<ScannerPage> {
       code = "";
       error = null;
       onlineInfo = null;
+      onlineCandidates = [];
       onlineSearching = false;
-      autoOpenedCode = "";
       qty = 1;
       paused = false;
     });
@@ -127,8 +138,8 @@ class _ScannerPageState extends State<ScannerPage> {
       code = value;
       busy = true;
       onlineInfo = null;
+      onlineCandidates = [];
       onlineSearching = false;
-      autoOpenedCode = "";
     });
     final found = await store.findProductForScan(value);
     if (!mounted) return;
@@ -154,18 +165,14 @@ class _ScannerPageState extends State<ScannerPage> {
     });
     if (widget.pickMode) return;
 
-    final info = await const BarcodeLookupService().lookup(value);
+    final candidates = await const BarcodeLookupService().lookupCandidates(
+      value,
+    );
     if (!mounted || code != value) return;
     setState(() {
       onlineSearching = false;
-      onlineInfo = info;
+      onlineCandidates = candidates;
     });
-
-    // Нашли данные в интернете — сразу открываем карточку с заполненными полями.
-    if (info != null && widget.mode == ScannerMode.global && autoOpenedCode != value) {
-      autoOpenedCode = value;
-      await _openProductForm(info);
-    }
   }
 
   Future<void> _openProductForm(OnlineProductInfo? info) async {
@@ -173,10 +180,8 @@ class _ScannerPageState extends State<ScannerPage> {
     final created = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => ProductFormScreen(
-          initialBarcode: current,
-          prefill: info,
-        ),
+        builder: (_) =>
+            ProductFormScreen(initialBarcode: current, prefill: info),
       ),
     );
     if (!mounted) return;
@@ -196,7 +201,10 @@ class _ScannerPageState extends State<ScannerPage> {
         setState(() => added += qty.round());
       } else if (widget.mode == ScannerMode.shipment && id != null) {
         for (var index = 0; index < qty.round(); index += 1) {
-          final ok = await store.verifyShipmentScan(id, current.barcode.isEmpty ? current.id : current.barcode);
+          final ok = await store.verifyShipmentScan(
+            id,
+            current.barcode.isEmpty ? current.id : current.barcode,
+          );
           if (!ok) break;
         }
         setState(() => added += qty.round());
@@ -222,12 +230,17 @@ class _ScannerPageState extends State<ScannerPage> {
     if (receipt == null) return;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => OperationScreen(operationId: receipt.operation.id)),
+      MaterialPageRoute(
+        builder: (_) => OperationScreen(operationId: receipt.operation.id),
+      ),
     );
   }
 
   Future<void> _bindToProduct() async {
-    final picked = await pickProduct(context, title: "Привязать штрихкод к товару");
+    final picked = await pickProduct(
+      context,
+      title: "Привязать штрихкод к товару",
+    );
     if (picked == null || !mounted) return;
     final store = StoreScope.of(context);
     await store.bindBarcode(picked.id, code);
@@ -236,6 +249,11 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _createProduct() => _openProductForm(onlineInfo);
+
+  Future<void> _selectOnlineCandidate(OnlineProductInfo info) async {
+    setState(() => onlineInfo = info);
+    if (widget.mode == ScannerMode.global) await _openProductForm(info);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -250,8 +268,18 @@ class _ScannerPageState extends State<ScannerPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Сканирование", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white)),
-            Text(_modeLabel, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+            const Text(
+              "Сканирование",
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+            Text(
+              _modeLabel,
+              style: const TextStyle(fontSize: 11, color: Colors.white54),
+            ),
           ],
         ),
         actions: [
@@ -260,9 +288,18 @@ class _ScannerPageState extends State<ScannerPage> {
               padding: const EdgeInsets.only(right: 16),
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(12)),
-                  child: Text("+$added", style: const TextStyle(fontSize: 11, color: Colors.white)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white12,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    "+$added",
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
+                  ),
                 ),
               ),
             ),
@@ -320,8 +357,13 @@ class _ScannerPageState extends State<ScannerPage> {
           if (widget.pickMode) ...[
             const SizedBox(height: 14),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppColors.ink),
-              onPressed: code.isEmpty ? null : () => Navigator.pop(context, normalizeBarcode(code)),
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: AppColors.ink,
+              ),
+              onPressed: code.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, normalizeBarcode(code)),
               child: const Text("Применить код"),
             ),
             if (code.isNotEmpty)
@@ -330,7 +372,12 @@ class _ScannerPageState extends State<ScannerPage> {
                 child: Text(
                   formatBarcode(code),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontFamily: "monospace", fontSize: 13, color: Colors.white70, letterSpacing: 1.2),
+                  style: const TextStyle(
+                    fontFamily: "monospace",
+                    fontSize: 13,
+                    color: Colors.white70,
+                    letterSpacing: 1.2,
+                  ),
                 ),
               ),
           ],
@@ -366,7 +413,10 @@ class _ScannerPageState extends State<ScannerPage> {
                       child: Text(
                         "Камера недоступна: $exception",
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
                       ),
                     ),
                   ),
@@ -386,7 +436,10 @@ class _ScannerPageState extends State<ScannerPage> {
                   right: 8,
                   child: IconButton(
                     tooltip: "Фонарик",
-                    style: IconButton.styleFrom(backgroundColor: Colors.black38, foregroundColor: Colors.white),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black38,
+                      foregroundColor: Colors.white,
+                    ),
                     onPressed: () async {
                       try {
                         await controller.toggleTorch();
@@ -401,9 +454,16 @@ class _ScannerPageState extends State<ScannerPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.qr_code_scanner, size: 46, color: Colors.white24),
+                  const Icon(
+                    Icons.qr_code_scanner,
+                    size: 46,
+                    color: Colors.white24,
+                  ),
                   const SizedBox(height: 10),
-                  const Text("Камера выключена", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  const Text(
+                    "Камера выключена",
+                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
@@ -437,7 +497,14 @@ class _ScannerPageState extends State<ScannerPage> {
           const Icon(Icons.error_outline, size: 16, color: Color(0xFFE29AA8)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(text, style: const TextStyle(fontSize: 11, color: Color(0xFFF0C6CE), height: 1.4)),
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFFF0C6CE),
+                height: 1.4,
+              ),
+            ),
           ),
         ],
       ),
@@ -447,7 +514,10 @@ class _ScannerPageState extends State<ScannerPage> {
   Widget _productCard(Product item) {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -457,36 +527,67 @@ class _ScannerPageState extends State<ScannerPage> {
               const SizedBox(width: 6),
               const Text(
                 "Товар найден в базе",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.green),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.green,
+                ),
               ),
               const Spacer(),
-              Text(formatBarcode(item.barcode), style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+              Text(
+                formatBarcode(item.barcode),
+                style: const TextStyle(fontSize: 10, color: AppColors.muted),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(item.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+          Text(
+            item.name,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
+          ),
           if (item.description.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(item.description, style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+              child: Text(
+                item.description,
+                style: const TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
             ),
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _mini(label: "Себестоимость", value: formatMoney(item.unitCost))),
+              Expanded(
+                child: _mini(
+                  label: "Себестоимость",
+                  value: formatMoney(item.unitCost),
+                ),
+              ),
               const SizedBox(width: 8),
-              Expanded(child: _mini(label: "Цена продажи", value: formatMoney(item.salePrice), color: AppColors.accent)),
+              Expanded(
+                child: _mini(
+                  label: "Цена продажи",
+                  value: formatMoney(item.salePrice),
+                  color: AppColors.accent,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(child: _mini(label: "Вес", value: formatWeight(item.weightKg))),
+              Expanded(
+                child: _mini(label: "Вес", value: formatWeight(item.weightKg)),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: _mini(
                   label: "Остаток",
-                  value: "${formatQty(item.stockQty)} · свободно ${formatQty(item.availableQty)}",
+                  value:
+                      "${formatQty(item.stockQty)} · свободно ${formatQty(item.availableQty)}",
                 ),
               ),
             ],
@@ -499,15 +600,25 @@ class _ScannerPageState extends State<ScannerPage> {
   Widget _mini({required String label, required String value, Color? color}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(color: const Color(0xFFFBF7F4), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFBF7F4),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 9, color: AppColors.muted)),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 9, color: AppColors.muted),
+          ),
           const SizedBox(height: 2),
           Text(
             value,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color ?? AppColors.ink),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color ?? AppColors.ink,
+            ),
           ),
         ],
       ),
@@ -517,16 +628,29 @@ class _ScannerPageState extends State<ScannerPage> {
   Widget _qtyRow() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(
+        color: Colors.white10,
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
         children: [
-          const Text("Количество", style: TextStyle(fontSize: 12, color: Colors.white70)),
+          const Text(
+            "Количество",
+            style: TextStyle(fontSize: 12, color: Colors.white70),
+          ),
           const Spacer(),
           IconButton(
             onPressed: () => setState(() => qty = qty > 1 ? qty - 1 : 1),
             icon: const Icon(Icons.remove, size: 18, color: Colors.white),
           ),
-          Text(formatQty(qty), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
+          Text(
+            formatQty(qty),
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
           IconButton(
             onPressed: () => setState(() => qty += 1),
             icon: const Icon(Icons.add, size: 18, color: Colors.white),
@@ -553,9 +677,15 @@ class _ScannerPageState extends State<ScannerPage> {
           const SizedBox(width: 10),
           Expanded(
             child: FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
               onPressed: busy ? null : _confirm,
-              child: Text(widget.mode == ScannerMode.receipt ? "Добавить в приход" : "Подтвердить отгрузку"),
+              child: Text(
+                widget.mode == ScannerMode.receipt
+                    ? "Добавить в приход"
+                    : "Подтвердить отгрузку",
+              ),
             ),
           ),
         ],
@@ -582,7 +712,9 @@ class _ScannerPageState extends State<ScannerPage> {
             ),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => ProductDetailScreen(productId: product!.id)),
+              MaterialPageRoute(
+                builder: (_) => ProductDetailScreen(productId: product!.id),
+              ),
             ),
             child: const Text("Карточка"),
           ),
@@ -590,7 +722,9 @@ class _ScannerPageState extends State<ScannerPage> {
         const SizedBox(width: 8),
         Expanded(
           child: FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
             onPressed: busy ? null : _receiptFromProduct,
             child: const Text("В приход"),
           ),
@@ -605,17 +739,16 @@ class _ScannerPageState extends State<ScannerPage> {
     setState(() {
       onlineSearching = true;
       onlineInfo = null;
+      onlineCandidates = [];
     });
-    final info = await const BarcodeLookupService().lookup(value);
+    final candidates = await const BarcodeLookupService().lookupCandidates(
+      value,
+    );
     if (!mounted || code != value) return;
     setState(() {
       onlineSearching = false;
-      onlineInfo = info;
+      onlineCandidates = candidates;
     });
-    if (info != null && widget.mode == ScannerMode.global && autoOpenedCode != value) {
-      autoOpenedCode = value;
-      await _openProductForm(info);
-    }
   }
 
   Future<void> _openBrowserSearch() async {
@@ -631,10 +764,12 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Widget _notFoundCard() {
-    final info = onlineInfo;
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -644,25 +779,39 @@ class _ScannerPageState extends State<ScannerPage> {
               SizedBox(width: 6),
               Text(
                 "Штрихкод не найден в базе",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFC07D38)),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFC07D38),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
             formatBarcode(code),
-            style: const TextStyle(fontFamily: "monospace", fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink),
+            style: const TextStyle(
+              fontFamily: "monospace",
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
           ),
           const SizedBox(height: 10),
           if (onlineSearching) _onlineSearchingBlock(),
-          if (!onlineSearching && info != null) _onlineFoundBlock(info),
-          if (!onlineSearching && info == null && !widget.pickMode) _onlineEmptyBlock(),
+          if (!onlineSearching && onlineCandidates.isNotEmpty)
+            _onlineResultsBlock(onlineCandidates),
+          if (!onlineSearching && onlineCandidates.isEmpty && !widget.pickMode)
+            _onlineEmptyBlock(),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44), foregroundColor: AppColors.ink),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    foregroundColor: AppColors.ink,
+                  ),
                   onPressed: busy ? null : _bindToProduct,
                   child: const Text("Привязать"),
                 ),
@@ -670,9 +819,15 @@ class _ScannerPageState extends State<ScannerPage> {
               const SizedBox(width: 8),
               Expanded(
                 child: FilledButton(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
                   onPressed: busy ? null : _createProduct,
-                  child: const Text("Создать товар"),
+                  child: Text(
+                    onlineInfo == null
+                        ? "Создать товар"
+                        : "Создать выбранный вариант",
+                  ),
                 ),
               ),
             ],
@@ -696,10 +851,17 @@ class _ScannerPageState extends State<ScannerPage> {
   Widget _onlineSearchingBlock() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(color: const Color(0xFFF2F7FF), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F7FF),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: const [
-          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
           SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -712,44 +874,58 @@ class _ScannerPageState extends State<ScannerPage> {
     );
   }
 
-  Widget _onlineFoundBlock(OnlineProductInfo info) {
+  Widget _onlineResultsBlock(List<OnlineProductInfo> candidates) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: const Color(0xFFEDF8F1), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEDF8F1),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.auto_awesome, size: 14, color: AppColors.green),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  "Найдено: ${info.source}",
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppColors.green),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
           Text(
-            info.name,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink),
-          ),
-          if (info.description.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                info.description,
-                style: const TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
-              ),
+            "Найдено вариантов: ${candidates.length}. Выберите нужный товар:",
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppColors.green,
             ),
-          const SizedBox(height: 6),
-          Text(
-            "Категория: ${categoryLabel(info.category)}",
-            style: const TextStyle(fontSize: 10, color: AppColors.muted),
           ),
+          const SizedBox(height: 8),
+          ...candidates.map((candidate) {
+            final selected = identical(onlineInfo, candidate);
+            return Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              color: Colors.white,
+              child: ListTile(
+                dense: true,
+                title: Text(
+                  candidate.name,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  [
+                    if (candidate.brand.isNotEmpty) candidate.brand,
+                    if (candidate.description.isNotEmpty) candidate.description,
+                    candidate.source,
+                  ].join(" · "),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10),
+                ),
+                trailing: Icon(
+                  selected ? Icons.check_circle : Icons.chevron_right,
+                  color: selected ? AppColors.green : AppColors.muted,
+                ),
+                onTap: () => _selectOnlineCandidate(candidate),
+              ),
+            );
+          }),
         ],
       ),
     );
@@ -760,8 +936,8 @@ class _ScannerPageState extends State<ScannerPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          "В каталогах товар не найден. Можно поискать точный штрихкод в Google "
-          "и на сайтах магазинов.",
+          "В каталогах товар не найден. Попробуйте найти штрихкод в каталоге "
+          "Victoria’s Secret.",
           style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
         ),
         const SizedBox(height: 4),
@@ -803,36 +979,52 @@ class _ScannerPageState extends State<ScannerPage> {
               const Spacer(),
               Text(
                 "${formatQty(progress)} / ${formatQty(total)}",
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           if (lines.isEmpty)
-            const Text("Пока пусто — отсканируйте товар", style: TextStyle(fontSize: 11, color: Colors.white38)),
-          ...lines.take(6).map(
-            (line) => Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      line.productName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: Colors.white70),
-                    ),
-                  ),
-                  Text(
-                    widget.mode == ScannerMode.shipment
-                        ? "${formatQty(line.pickedQty)}/${formatQty(line.qty)}"
-                        : formatQty(line.qty),
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
-                  ),
-                ],
-              ),
+            const Text(
+              "Пока пусто — отсканируйте товар",
+              style: TextStyle(fontSize: 11, color: Colors.white38),
             ),
-          ),
+          ...lines
+              .take(6)
+              .map(
+                (line) => Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          line.productName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        widget.mode == ScannerMode.shipment
+                            ? "${formatQty(line.pickedQty)}/${formatQty(line.qty)}"
+                            : formatQty(line.qty),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           if (lines.length > 6)
             Text(
               "и ещё ${lines.length - 6}…",

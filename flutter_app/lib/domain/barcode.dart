@@ -6,7 +6,7 @@ String normalizeBarcode(String? raw) {
   return RegExp(r"^\d+$").hasMatch(compact) ? compact : value;
 }
 
-/// Варианты одного и того же кода: EAN-13 ↔ UPC-A, лишние нули GTIN-14,
+/// Варианты одного и того же кода: UPC-A ↔ EAN-13, лишние нули GTIN-14,
 /// а также исходная строка (товар мог быть сохранён до нормализации).
 List<String> barcodeCandidates(String? raw) {
   final base = normalizeBarcode(raw);
@@ -21,13 +21,17 @@ List<String> barcodeCandidates(String? raw) {
   add(base);
   if (trimmed.isNotEmpty) result.add(trimmed);
 
-  var current = base;
-  while (current.length > 12 && current.startsWith("0")) {
-    current = current.substring(1);
-    add(current);
+  if (base.length == 12) {
+    add("0$base");
+  } else if (base.length == 13 && base.startsWith("0")) {
+    add(base.substring(1));
+  } else if (base.length > 13) {
+    var current = base;
+    while (current.length > 12 && current.startsWith("0")) {
+      current = current.substring(1);
+      add(current);
+    }
   }
-
-  if (base.length == 12) add("0$base");
   if (base.length == 8) {
     add("00000$base");
     add("0$base");
