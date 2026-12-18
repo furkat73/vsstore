@@ -112,6 +112,46 @@ void main() {
     });
   });
 
+  group("веб-поиск по штрихкоду", () {
+    test("строит точный поисковый URL для браузера", () {
+      final uri = BarcodeLookupService.browserSearchUri("0 197575 053392");
+      expect(uri.host, "www.google.com");
+      expect(uri.path, "/search");
+      expect(uri.queryParameters["q"], '"0197575053392"');
+    });
+
+    test("разбирает RSS результаты сайта и извлекает ссылку товара", () {
+      final info = parseWebSearchRss("""
+        <rss><channel><item>
+          <title><![CDATA[Pure Seduction Fragrance Mist | Victoria's Secret]]></title>
+          <link>https://www.victoriassecret.com/us/p/pure-seduction</link>
+          <description><![CDATA[Fragrance mist 250 ml &amp; more]]></description>
+        </item></channel></rss>
+        """, code: "0197575053392");
+
+      expect(info, isNotNull);
+      expect(info!.name, "Pure Seduction Fragrance Mist");
+      expect(info.brand, "Victoria’s Secret");
+      expect(info.category, Category.perfume);
+      expect(
+        info.imageUrl,
+        "https://www.victoriassecret.com/us/p/pure-seduction",
+      );
+      expect(info.source, "сайт Victoria’s Secret");
+    });
+
+    test("игнорирует пустой RSS и элементы без ссылки", () {
+      expect(parseWebSearchRss(null, code: "0197575053392"), isNull);
+      expect(
+        parseWebSearchRss(
+          "<rss><item><title>Product</title></item></rss>",
+          code: "0197575053392",
+        ),
+        isNull,
+      );
+    });
+  });
+
   group("определение категории", () {
     test("парфюм, уход и пижамы", () {
       expect(guessCategory("Fragrance Mist"), Category.perfume);

@@ -1,5 +1,6 @@
 import "package:flutter/material.dart";
 import "package:mobile_scanner/mobile_scanner.dart";
+import "package:url_launcher/url_launcher.dart";
 
 import "../../domain/barcode.dart";
 import "../../domain/models.dart";
@@ -617,6 +618,18 @@ class _ScannerPageState extends State<ScannerPage> {
     }
   }
 
+  Future<void> _openBrowserSearch() async {
+    final opened = await launchUrl(
+      BarcodeLookupService.browserSearchUri(code),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Не удалось открыть браузер")),
+      );
+    }
+  }
+
   Widget _notFoundCard() {
     final info = onlineInfo;
     return Container(
@@ -743,10 +756,24 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Widget _onlineEmptyBlock() {
-    return const Text(
-      "В открытых интернет-базах данных по этому коду нет. Нажмите «Создать товар» — "
-      "название и описание можно ввести вручную.",
-      style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          "В каталогах товар не найден. Можно поискать точный штрихкод в Google "
+          "и на сайтах магазинов.",
+          style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.4),
+        ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _openBrowserSearch,
+            icon: const Icon(Icons.open_in_browser, size: 16),
+            label: const Text("Открыть результаты поиска"),
+          ),
+        ),
+      ],
     );
   }
 

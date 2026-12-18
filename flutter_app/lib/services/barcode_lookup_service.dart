@@ -188,14 +188,35 @@ class BarcodeLookupService {
     }
 
     // 3. UPCitemdb — общий каталог розничных товаров (без ключа, с лимитом).
-    for (final variant in variants) {
-      final result = await _safe(_lookupUpcItemDb(variant));
+    final upcResults = await Future.wait(
+      variants.map((variant) => _safe(_lookupUpcItemDb(variant))),
+    );
+    for (final result in upcResults) {
+      if (result != null) {
+        _remember(code, variants, result);
+        return result;
+      }
+    }
+
+    // Веб-поиск находит страницы магазинов, даже когда товар отсутствует
+    // в структурированных каталогах штрихкодов.
+    final webResults = await Future.wait([
+      _safe(_lookupWebSearch(code, "site:victoriassecret.com")),
+      _safe(_lookupWebSearch(code, "site:bathandbodyworks.com")),
+      _safe(_lookupWebSearch(code, "")),
+    ]);
+    for (final result in webResults) {
       if (result != null) {
         _remember(code, variants, result);
         return result;
       }
     }
     return null;
+  }
+
+  static Uri browserSearchUri(String rawCode) {
+    final code = normalizeBarcode(rawCode);
+    return Uri.https("www.google.com", "/search", {"q": '"$code"'});
   }
 
   static void _remember(
@@ -251,15 +272,43 @@ class BarcodeLookupService {
     return parseUpcItemDb(await _getJson(uri));
   }
 
+  Future<OnlineProductInfo?> _lookupWebSearch(
+    String code,
+    String siteFilter,
+  ) async {
+    final query = ['"$code"', if (siteFilter.isNotEmpty) siteFilter].join(" ");
+    final uri = Uri.https("www.bing.com", "/search", {
+      "format": "rss",
+      "q": query,
+    });
+    final xml = await _getText(
+      uri,
+      accept: "application/rss+xml,application/xml,text/xml",
+    );
+    return parseWebSearchRss(xml, code: code);
+  }
+
   Future<Map<String, dynamic>?> _getJson(Uri uri) async {
+    final body = await _getText(uri, accept: "application/json");
+    if (body == null) return null;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<String?> _getText(Uri uri, {required String accept}) async {
     final client = HttpClient()..connectionTimeout = requestTimeout;
     try {
       final request = await client.getUrl(uri).timeout(requestTimeout);
       request.headers.set(
         HttpHeaders.userAgentHeader,
-        "VSInventory/1.0 (Android; Flutter)",
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
       );
-      request.headers.set(HttpHeaders.acceptHeader, "application/json");
+      request.headers.set(HttpHeaders.acceptHeader, accept);
       final response = await request.close().timeout(requestTimeout);
       final body = await response
           .transform(utf8.decoder)
@@ -270,14 +319,87 @@ class BarcodeLookupService {
           body.isEmpty) {
         return null;
       }
-      final decoded = jsonDecode(body);
-      return decoded is Map<String, dynamic> ? decoded : null;
+      return body;
     } catch (_) {
       return null;
     } finally {
       client.close(force: true);
     }
   }
+}
+
+/// Разбор RSS выдачи веб-поиска по точному штрихкоду.
+OnlineProductInfo? parseWebSearchRss(String? xml, {required String code}) {
+  if (xml == null || xml.isEmpty) return null;
+  final itemPattern = RegExp(
+    r"<item\b[^>]*>(.*?)</item>",
+    caseSensitive: false,
+    dotAll: true,
+  );
+  for (final match in itemPattern.allMatches(xml)) {
+    final item = match.group(1)!;
+    final title = _rssValue(item, "title");
+    final link = _rssValue(item, "link");
+    final description = _rssValue(item, "description");
+    final uri = Uri.tryParse(link);
+    if (title.isEmpty || uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      continue;
+    }
+
+    final text = "$title $description".toLowerCase();
+    final host = uri.host.toLowerCase();
+    final brand =
+        host.contains("victoriassecret.com") ||
+            text.contains("victoria's secret") ||
+            text.contains("victoria’s secret")
+        ? "Victoria’s Secret"
+        : host.contains("bathandbodyworks.com") ||
+              text.contains("bath & body works") ||
+              text.contains("bath and body works")
+        ? "Bath & Body Works"
+        : "";
+    final cleanTitle = _smartTitle(
+      title.replaceFirst(RegExp(r"\s*[|–-]\s*[^|–-]+$"), "").trim(),
+    );
+    if (cleanTitle.isEmpty || cleanTitle.toLowerCase() == code) continue;
+
+    return OnlineProductInfo(
+      name: cleanTitle,
+      brand: brand,
+      description: _truncate(_cleanText(description), 160),
+      imageUrl: uri.toString(),
+      category: guessCategory("$cleanTitle $description"),
+      source: brand.isEmpty ? "веб-поиск" : "сайт $brand",
+    );
+  }
+  return null;
+}
+
+String _rssValue(String xml, String tag) {
+  final match = RegExp(
+    "<$tag(?:\\s[^>]*)?>(.*?)</$tag>",
+    caseSensitive: false,
+    dotAll: true,
+  ).firstMatch(xml);
+  if (match == null) return "";
+  final raw = match
+      .group(1)!
+      .replaceAllMapped(
+        RegExp(r"<!\[CDATA\[(.*?)\]\]>", dotAll: true),
+        (match) => match.group(1)!,
+      )
+      .replaceAll(RegExp(r"<[^>]*>"), " ");
+  return _cleanText(_decodeXml(raw));
+}
+
+String _decodeXml(String value) {
+  return value
+      .replaceAll("&amp;", "&")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&apos;", "'")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">");
 }
 
 /// Разбор ответа Open Beauty Facts / Open Food Facts / Open Products Facts.

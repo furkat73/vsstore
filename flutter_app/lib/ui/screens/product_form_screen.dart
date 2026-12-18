@@ -1,4 +1,5 @@
 import "package:flutter/material.dart";
+import "package:url_launcher/url_launcher.dart";
 
 import "../../domain/barcode.dart";
 import "../../domain/models.dart";
@@ -57,6 +58,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   late String imagePath = widget.product?.imagePath ?? "";
   bool saving = false;
   bool lookingUp = false;
+  bool lookupFailed = false;
   String? lookupNote;
 
   @override
@@ -228,6 +230,15 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                   color: AppColors.muted,
                   height: 1.4,
                 ),
+              ),
+            ),
+          if (lookupFailed)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _openBrowserSearch,
+                icon: const Icon(Icons.open_in_browser, size: 16),
+                label: const Text("Открыть поиск по штрихкоду"),
               ),
             ),
           const SizedBox(height: 8),
@@ -411,6 +422,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     setState(() {
       barcode.text = value;
       lookingUp = true;
+      lookupFailed = false;
       lookupNote = null;
     });
     final info = await const BarcodeLookupService().lookup(value);
@@ -431,6 +443,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     setState(() {
       lookingUp = false;
       if (info == null) {
+        lookupFailed = true;
         lookupNote =
             "По коду ${formatBarcode(value)} данные не найдены — заполните поля вручную";
         return;
@@ -453,6 +466,20 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           ? "Данные заполнены автоматически (${info.source}).${downloadedImage ? " Фото загружено." : ""} Проверьте цену закупки и вес."
           : "Данные по коду найдены, но поля уже заполнены — ничего не изменено";
     });
+  }
+
+  Future<void> _openBrowserSearch() async {
+    final value = normalizeBarcode(barcode.text);
+    if (value.isEmpty) return;
+    final opened = await launchUrl(
+      BarcodeLookupService.browserSearchUri(value),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Не удалось открыть браузер")),
+      );
+    }
   }
 
   Future<void> _downloadPrefillImage(String rawUrl) async {
