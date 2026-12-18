@@ -120,9 +120,10 @@ flutter test
 flutter build apk --release   # build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Для сборки нужен Android SDK 36 и JDK 17: путь к нему прописан в
-`flutter_app/android/gradle.properties` (`org.gradle.java.home`). Если JDK установлен в
-другое место — поправьте эту строку. Готовый файл после сборки:
+Для сборки нужен Android SDK 36 и JDK, совместимый с установленной версией Flutter.
+Gradle Wrapper проекта обновлён до 9.3.1 для актуального Flutter SDK. Если Flutter
+использует не ту версию Java, задайте её через `flutter config --jdk-dir=<путь-к-JDK>`
+или настройте `JAVA_HOME`. Готовый файл после сборки:
 `flutter_app/build/app/outputs/flutter-apk/`.
 
 APK для телефона собирается с флагом `--target-platform android-arm64` — в него попадает
